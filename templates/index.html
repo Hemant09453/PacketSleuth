@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ app_name }} — Network Forensics &amp; SOC Investigation</title>
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="7"></circle>
+            <path d="M21 21l-4.35-4.35"></path>
+            <path d="M8 11h6M11 8v6"></path>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">{{ app_name }}</div>
+          <div class="brand-sub">v{{ app_version }} &bull; SOC Forensics</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-view="overview">
+          <span>&#9632;</span> Overview Dashboard
+        </button>
+        <button class="nav-item" data-view="alerts">
+          <span>&#9888;</span> Security Alerts
+          <span class="badge-pill" id="navAlertBadge">0</span>
+        </button>
+        <button class="nav-item" data-view="network">
+          <span>&#9678;</span> Network Explorer
+        </button>
+        <button class="nav-item" data-view="protocols">
+          <span>&#8644;</span> Protocol Analysis
+        </button>
+        <button class="nav-item" data-view="timeline">
+          <span>&#9201;</span> Forensic Timeline
+        </button>
+        <button class="nav-item" data-view="packets">
+          <span>&#9776;</span> Packet Evidence
+        </button>
+        <button class="nav-item" data-view="artifacts">
+          <span>&#128230;</span> Artifacts &amp; Streams
+        </button>
+        <button class="nav-item" data-view="intel">
+          <span>&#9873;</span> Threat Intel &amp; IOCs
+        </button>
+        <button class="nav-item" data-view="reports">
+          <span>&#128196;</span> Reports &amp; Custody
+        </button>
+      </nav>
+
+      <div class="sidebar-section">
+        <div class="sidebar-label">CASE MANAGEMENT</div>
+        <select id="caseSelector" class="select-input full-width">
+          <option value="">No case loaded</option>
+        </select>
+        <div class="sidebar-actions">
+          <button id="openUploadBtn" class="btn btn-primary full-width">+ Upload PCAP / PCAPNG</button>
+          <button id="loadDemoBtn" class="btn btn-secondary full-width">&#9654; Load Demo Incident</button>
+          <button id="openCompareBtn" class="btn btn-ghost full-width">&#8646; Compare Two Cases</button>
+          <button id="deleteCaseBtn" class="btn btn-ghost full-width" disabled>&#128465; Delete Active Case</button>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="mode-pill {{ 'offline' if offline_mode else 'online' }}">
+          <span class="dot"></span>
+          {{ 'Offline Investigation Mode' if offline_mode else 'VirusTotal API Enabled' }}
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-content">
+      <header class="topbar">
+        <div>
+          <h1 id="pageTitle">Overview Dashboard</h1>
+          <div class="topbar-meta" id="caseMetaBar">
+            Upload a `.pcap` / `.pcapng` capture or load the built-in synthetic SOC incident to start investigating.
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="btnExportPdf" class="btn btn-primary" disabled>&#8595; PDF Report</button>
+          <button id="btnExportJson" class="btn btn-secondary" disabled>&#8595; JSON</button>
+        </div>
+      </header>
+
+      <div id="toast" class="toast hidden"></div>
+
+      <!-- Empty State -->
+      <section id="emptyState" class="empty-state">
+        <div class="empty-card">
+          <div class="empty-icon">&#128269;</div>
+          <h2>Ready for Forensic Analysis</h2>
+          <p>
+            Analyze PCAP/PCAPNG captures with automated protocol dissection, MITRE ATT&amp;CK rule detection,
+            IsolationForest flow anomaly scoring, offline threat intelligence matching, chronological timeline
+            reconstruction, SHA-256 chain of custody, and downloadable PDF investigation reports.
+          </p>
+          <div class="empty-btns">
+            <button id="emptyDemoBtn" class="btn btn-primary btn-lg">&#9654; Load Synthetic SOC Incident</button>
+            <button id="emptyUploadBtn" class="btn btn-secondary btn-lg">Upload Your Own PCAP</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: Overview -->
+      <section id="view-overview" class="view-section hidden">
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Total Packets</div>
+            <div class="kpi-value" id="kpiPackets">0</div>
+            <div class="kpi-sub" id="kpiBytes">0 KB total</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Unique Hosts</div>
+            <div class="kpi-value" id="kpiHosts">0</div>
+            <div class="kpi-sub" id="kpiHostSplit">0 internal &bull; 0 external</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Security Alerts</div>
+            <div class="kpi-value" id="kpiAlerts">0</div>
+            <div class="kpi-sub" id="kpiAlertSplit">0 crit &bull; 0 high &bull; 0 med</div>
+          </div>
+          <div class="kpi-card kpi-risk">
+            <div class="kpi-label">Case Risk Score</div>
+            <div class="kpi-value" id="kpiRisk">0/100</div>
+            <div class="risk-bar"><div class="risk-fill" id="kpiRiskBar"></div></div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Protocol Distribution</h3>
+              <span class="muted">Packets &amp; share</span>
+            </div>
+            <div id="protocolBars" class="bar-chart"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Top Destination Ports</h3>
+              <span class="muted">TCP / UDP services</span>
+            </div>
+            <div id="portBars" class="bar-chart"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Integrity &amp; Capture Metadata</h3>
+            <span class="badge-pill info" id="metaCaseId">-</span>
+          </div>
+          <div class="meta-grid">
+            <div><span class="meta-k">Filename</span><span class="meta-v" id="metaFilename">-</span></div>
+            <div><span class="meta-k">Duration</span><span class="meta-v" id="metaDuration">-</span></div>
+            <div><span class="meta-k">Capture Window</span><span class="meta-v" id="metaWindow">-</span></div>
+            <div><span class="meta-k">SHA-256 Hash</span><span class="meta-v mono" id="metaSha256">-</span></div>
+            <div><span class="meta-k">MD5 Hash</span><span class="meta-v mono" id="metaMd5">-</span></div>
+            <div><span class="meta-k">IOC Matches</span><span class="meta-v" id="metaIocHits">0</span></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>MITRE ATT&amp;CK Coverage Matrix</h3>
+            <span class="muted">Observed tactics &amp; techniques</span>
+          </div>
+          <div id="mitreMatrix" class="mitre-grid"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Priority Alerts</h3>
+            <button class="btn btn-ghost btn-sm" data-goto="alerts">View All Alerts &rarr;</button>
+          </div>
+          <div id="overviewAlertsList" class="alert-list"></div>
+        </div>
+      </section>
+
+      <!-- VIEW: Alerts -->
+      <section id="view-alerts" class="view-section hidden">
+        <div class="toolbar">
+          <select id="alertSeverityFilter" class="select-input">
+            <option value="ALL">All Severities</option>
+            <option value="CRITICAL">Critical</option>
+            <option value="HIGH">High</option>
+            <option value="MEDIUM">Medium</option>
+            <option value="LOW">Low</option>
+          </select>
+          <select id="alertStatusFilter" class="select-input">
+            <option value="all">All Statuses</option>
+            <option value="open">Open</option>
+            <option value="investigating">Investigating</option>
+            <option value="confirmed">Confirmed</option>
+            <option value="false_positive">False Positive</option>
+          </select>
+          <button id="exportAlertsCsvBtn" class="btn btn-secondary">&#8595; Alerts CSV</button>
+        </div>
+        <div id="alertsList" class="alert-list"></div>
+      </section>
+
+      <!-- VIEW: Network Explorer -->
+      <section id="view-network" class="view-section hidden">
+        <div class="panel">
+          <div class="panel-header">
+            <h3>IP Communication Graph (NetworkX Topology)</h3>
+            <div class="legend">
+              <span class="legend-dot internal"></span> Internal (RFC 1918)
+              <span class="legend-dot external"></span> External
+            </div>
+          </div>
+          <div class="graph-wrap">
+            <svg id="networkGraph" viewBox="0 0 920 400" class="graph-svg"></svg>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Host Profiles</h3>
+            <span class="muted">Sorted by total bytes</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="hostsTable">
+              <thead>
+                <tr>
+                  <th>IP Address</th><th>Scope</th><th>Pkts Sent</th><th>Pkts Recv</th>
+                  <th>Bytes</th><th>Peers</th><th>Dst Ports</th><th>Protocols</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Reconstructed Network Flows (5-Tuple)</h3>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="flowsTable">
+              <thead>
+                <tr>
+                  <th>Source</th><th>Destination</th><th>Proto</th><th>Ports</th>
+                  <th>Packets</th><th>Bytes</th><th>Duration</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: Protocol Analysis -->
+      <section id="view-protocols" class="view-section hidden">
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header"><h3>DNS Top Queried Domains</h3><span class="muted" id="dnsSummary"></span></div>
+            <div class="table-wrap">
+              <table class="data-table" id="dnsDomainsTable">
+                <thead><tr><th>Domain</th><th>Queries</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-header"><h3>TCP Flags &amp; ICMP Summary</h3></div>
+            <div id="tcpIcmpSummary" class="stats-grid"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header"><h3>HTTP Metadata Transactions</h3></div>
+          <div class="table-wrap">
+            <table class="data-table" id="httpTable">
+              <thead><tr><th>Pkt</th><th>Src &rarr; Dst</th><th>Method / Status</th><th>Host &amp; URI</th><th>User-Agent / Server</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header"><h3>HTTPS / TLS ClientHello Metadata (SNI &amp; Fingerprint)</h3></div>
+          <div class="table-wrap">
+            <table class="data-table" id="tlsTable">
+              <thead><tr><th>Pkt</th><th>Src &rarr; Dst</th><th>Version</th><th>SNI</th><th>TLS Fingerprint</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: Timeline -->
+      <section id="view-timeline" class="view-section hidden">
+        <div class="toolbar">
+          <input id="tlSrcIp" class="text-input" placeholder="Filter Source IP..." />
+          <input id="tlDstIp" class="text-input" placeholder="Filter Dest IP..." />
+          <select id="tlProto" class="select-input">
+            <option value="ALL">All Protocols</option>
+            <option value="DNS">DNS</option>
+            <option value="HTTP">HTTP</option>
+            <option value="TLS">TLS</option>
+            <option value="TCP">TCP</option>
+            <option value="ICMP">ICMP</option>
+          </select>
+          <select id="tlSeverity" class="select-input">
+            <option value="ALL">All Severities</option>
+            <option value="CRITICAL">Critical</option>
+            <option value="HIGH">High</option>
+            <option value="MEDIUM">Medium</option>
+            <option value="LOW">Low</option>
+            <option value="INFO">Info</option>
+          </select>
+          <button id="tlFilterBtn" class="btn btn-primary">Apply Filters</button>
+          <button id="exportTimelineCsvBtn" class="btn btn-secondary">&#8595; Timeline CSV</button>
+        </div>
+        <div class="panel">
+          <div class="table-wrap">
+            <table class="data-table" id="timelineTable">
+              <thead><tr><th>Timestamp (UTC)</th><th>Type</th><th>Severity</th><th>Proto</th><th>Source &rarr; Dest</th><th>Event Summary</th><th>Pkt</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: Packet Evidence -->
+      <section id="view-packets" class="view-section hidden">
+        <div class="toolbar">
+          <input id="pktSearch" class="text-input" placeholder="Search IP or info..." />
+          <select id="pktProto" class="select-input">
+            <option value="ALL">All Protocols</option>
+            <option value="TCP">TCP</option>
+            <option value="UDP">UDP</option>
+            <option value="DNS">DNS</option>
+            <option value="HTTP">HTTP</option>
+            <option value="TLS">TLS</option>
+            <option value="ICMP">ICMP</option>
+          </select>
+          <input id="pktNosFilter" class="text-input" placeholder="Packet #s (e.g. 1,5,12)" />
+          <button id="pktFilterBtn" class="btn btn-primary">Filter</button>
+          <button id="pktExportBtn" class="btn btn-secondary">Export JSON</button>
+          <button id="pktExportPcapBtn" class="btn btn-secondary">Export .PCAP</button>
+        </div>
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Captured Packets</h3>
+            <span class="muted" id="pktCountLabel">0 packets</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table clickable" id="packetsTable">
+              <thead><tr><th>#</th><th>Timestamp</th><th>Source</th><th>Destination</th><th>Proto</th><th>Len</th><th>Info</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="panel hidden" id="hexInspectorPanel">
+          <div class="panel-header">
+            <h3 id="hexTitle">Packet Evidence Inspector</h3>
+            <span class="mono muted" id="hexSha256"></span>
+          </div>
+          <pre id="hexDumpView" class="hex-view"></pre>
+          <pre id="pktDetailsJson" class="json-view"></pre>
+        </div>
+      </section>
+
+      <!-- VIEW: Artifacts & Streams -->
+      <section id="view-artifacts" class="view-section hidden">
+        <div class="panel">
+          <div class="panel-header">
+            <h3>TCP / UDP Conversation Streams (Follow Stream)</h3>
+            <span class="muted">Click any conversation to reconstruct payload</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table clickable" id="streamsTable">
+              <thead><tr><th>Proto</th><th>Client</th><th>Server</th><th>Packets</th><th>Payload Bytes</th><th>Action</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel hidden" id="streamViewerPanel">
+          <div class="panel-header">
+            <h3 id="streamViewerTitle">Stream Reassembly</h3>
+            <span class="muted" id="streamViewerMeta"></span>
+          </div>
+          <div id="streamChunks" class="stream-view"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Carved File Signatures (Non-Executing Metadata)</h3>
+            <span class="muted">Detected magic headers + SHA-256</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" id="carvedFilesTable">
+              <thead><tr><th>Pkt</th><th>File Type</th><th>Src &rarr; Dst</th><th>Offset</th><th>Observed Bytes</th><th>SHA-256</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header"><h3>Extracted URLs &amp; Emails</h3></div>
+            <div id="extractedUrlsEmails" class="artifact-list"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-header"><h3>Suspicious Command / Tool Strings</h3></div>
+            <div id="extractedCmds" class="artifact-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: Threat Intel & IOCs -->
+      <section id="view-intel" class="view-section hidden">
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header"><h3>Reputation Lookup</h3></div>
+            <div class="inline-form">
+              <input id="lookupInput" class="text-input full-width" placeholder="IP, domain, or SHA-256 hash..." />
+              <button id="lookupBtn" class="btn btn-primary">Check</button>
+            </div>
+            <div id="lookupResult" class="lookup-result muted">Enter an indicator to query the local watchlist (and VirusTotal if configured).</div>
+          </div>
+          <div class="panel">
+            <div class="panel-header"><h3>Add Watchlist IOC</h3></div>
+            <div class="form-stack">
+              <input id="iocValue" class="text-input" placeholder="e.g. 198.51.100.99 or bad-domain.example" />
+              <div class="inline-form">
+                <select id="iocSeverity" class="select-input">
+                  <option value="CRITICAL">CRITICAL</option>
+                  <option value="HIGH" selected>HIGH</option>
+                  <option value="MEDIUM">MEDIUM</option>
+                </select>
+                <input id="iocMitre" class="text-input" placeholder="MITRE ID (e.g. T1071)" />
+              </div>
+              <input id="iocDesc" class="text-input" placeholder="Description / source note..." />
+              <button id="addIocBtn" class="btn btn-primary">Add to Watchlist</button>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-header"><h3>Local Threat Watchlist</h3></div>
+          <div class="table-wrap">
+            <table class="data-table" id="iocTable">
+              <thead><tr><th>Indicator</th><th>Type</th><th>Severity</th><th>MITRE</th><th>Source</th><th>Description</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-header"><h3>IOC Investigation History</h3></div>
+          <div class="table-wrap">
+            <table class="data-table" id="iocHistoryTable">
+              <thead><tr><th>Time (UTC)</th><th>Indicator</th><th>Provider</th><th>Verdict</th><th>Score</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: Reports & Chain of Custody -->
+      <section id="view-reports" class="view-section hidden">
+        <div class="panel">
+          <div class="panel-header"><h3>Analyst Observations &amp; Case Closure</h3></div>
+          <div class="form-stack">
+            <label class="field-label">Case Status</label>
+            <select id="caseStatusSelect" class="select-input">
+              <option value="open">Open</option>
+              <option value="investigating">Investigating</option>
+              <option value="contained">Contained</option>
+              <option value="closed">Closed</option>
+            </select>
+            <label class="field-label">Analyst Observations</label>
+            <textarea id="caseNotesInput" class="text-area" rows="4" placeholder="Record investigative notes, correlated endpoint evidence, and findings..."></textarea>
+            <label class="field-label">Conclusion &amp; Recommendations</label>
+            <textarea id="caseConclusionInput" class="text-area" rows="3" placeholder="Summarize root cause, impact, and remediation actions..."></textarea>
+            <div class="inline-form">
+              <button id="saveNotesBtn" class="btn btn-primary">Save Notes to Case</button>
+              <button id="reportPdfBtn2" class="btn btn-secondary">&#8595; Download Automated PDF Report</button>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-header"><h3>Immutable Chain of Custody Log</h3></div>
+          <div class="table-wrap">
+            <table class="data-table" id="custodyTable">
+              <thead><tr><th>Timestamp (UTC)</th><th>Action</th><th>Actor</th><th>Details</th><th>Evidence SHA-256</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Upload Modal -->
+  <div id="uploadModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Ingest Network Capture</h3>
+        <button class="icon-btn" id="closeUploadModal">&times;</button>
+      </div>
+      <form id="uploadForm" class="form-stack">
+        <label class="field-label">PCAP / PCAPNG File</label>
+        <input type="file" id="pcapFileInput" accept=".pcap,.pcapng,.cap" required class="text-input" />
+        <label class="field-label">Case Title</label>
+        <input type="text" id="pcapTitleInput" placeholder="e.g. Workstation-07 Suspicious Egress" class="text-input" />
+        <label class="field-label">Investigating Analyst</label>
+        <input type="text" id="pcapAnalystInput" value="SOC Analyst" class="text-input" />
+        <label class="field-label">Description</label>
+        <textarea id="pcapDescInput" class="text-area" rows="2" placeholder="Optional context or ticket reference..."></textarea>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" id="cancelUploadBtn">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="submitUploadBtn">Analyze Capture</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Compare Modal -->
+  <div id="compareModal" class="modal hidden">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3>Compare Two PCAP Cases</h3>
+        <button class="icon-btn" id="closeCompareModal">&times;</button>
+      </div>
+      <div class="inline-form">
+        <select id="cmpCaseA" class="select-input full-width"></select>
+        <span class="muted">vs</span>
+        <select id="cmpCaseB" class="select-input full-width"></select>
+        <button id="runCompareBtn" class="btn btn-primary">Compare</button>
+      </div>
+      <div id="compareOutput" class="compare-out muted">Select two cases to diff traffic volume, alerts, IPs, and DNS domains.</div>
+    </div>
+  </div>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
